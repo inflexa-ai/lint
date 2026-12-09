@@ -78,10 +78,11 @@ export async function runTypecheck({ cwd, projects, config: configFile }: Typech
       const { tsconfig, virtual } = projectFile
       const project = snapshot.getProject(virtual)
       if (project === undefined) throw new TypecheckLoadError(`Cannot open the project ${path.relative(cwd, tsconfig)}.`)
-      const diagnostics = sortAndDeduplicate(collectDiagnostics(project.program).map((diagnostic) => withRealConfig(diagnostic, projectFile)))
+      const sourceFileNames = project.program.getSourceFileNames()
+      const diagnostics = sortAndDeduplicate(collectDiagnostics(project.program, sourceFileNames).map((diagnostic) => withRealConfig(diagnostic, projectFile)))
       for (const diagnostic of diagnostics) output += formatDiagnostic(diagnostic, cwd, linesOf)
 
-      for (const fileName of project.program.getSourceFileNames()) {
+      for (const fileName of sourceFileNames) {
         if (visited.has(fileName)) continue
         visited.add(fileName)
         const relative = displayPath(cwd, fileName)

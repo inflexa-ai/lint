@@ -49,7 +49,12 @@ src/run.ts(9,1): error typecheck-disable: The directive gives no reason. Write t
 
 A report has the id of the rule in the place of `TS<code>`. A problem matcher that expects `error TS<digits>:` reads the diagnostics of `tsc`, but it does not read the reports of the rules. To read both, match `error <id>:`, where the id is `TS<digits>`, a rule id, or `typecheck-disable`.
 
-One difference from `tsc` exists. For a project with `references`, the command reads the source files of each referenced project, as the project service of an editor does. It does not read their built declarations. Thus it prints no TS6305 for a referenced project that is not built, and it checks each import against the source.
+The output differs from the output of `tsc` in these cases. The [spec of the command](https://github.com/inflexa-ai/lint/blob/main/openspec/specs/typecheck-command/spec.md) gives each case:
+
+- For a project with `references`, the command reads the source files of each referenced project, as the project service of an editor does. It does not read their built declarations. Thus it prints no TS6305 for a referenced project that is not built, and it checks each import against the source.
+- In some code, the verdict of TypeScript depends on the sequence in which one checker checks the files. For this code, the command prints the output of `tsc --checkers 1`: one checker checks the files in the sequence of the program. The same files give the same output on each run. But the command can miss an error that the default `tsc` reports.
+- The check of a file can find a global error, for example a missing global type that the file uses. Then the command prints the global errors without the semantic errors, but `tsc` prints both.
+- For a tsconfig that does not parse, an option that it inherits through `extends` and that depends on emit can add a line that `tsc --noEmit` does not print.
 
 The command exits with 1 when it prints a line. It also exits with 1 when it cannot load a project, the configuration, a plugin or the options of a rule. Otherwise it exits with 0.
 

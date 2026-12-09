@@ -3,11 +3,19 @@ import { type Diagnostic, DiagnosticCategory, type Program } from '@typescript/n
 import type { ProjectFiles } from './projects.ts'
 
 /**
- * The diagnostics of a program in the order and with the gates of `tsc`: the
+ * The diagnostics of a program with the gates of `tsc`: the
  * `GetDiagnosticsOfAnyProgram` and `EmitFilesAndReportErrors` path of
  * typescript-go at `typescript/v7.0.2`. A syntax error hides the options, the
  * global and the semantic diagnostics, and an option or a global error hides
- * the semantic ones, as in `tsc`.
+ * the semantic ones.
+ *
+ * The API checks the files of a request with no file on one checker, in the
+ * order of the Go scheduler, and a verdict of TypeScript can depend on the
+ * order of the checks. Thus each request names one file of `files`, the files
+ * of the program in its order, and the output is that of `tsc --checkers 1`. The
+ * global diagnostics of the API come only after a check of each file. Thus the
+ * semantic check goes first, and a global error that the check finds hides the
+ * semantic diagnostics, where `tsc` prints both.
  *
  * The declaration diagnostics join in two ways, as in `tsc` under `noEmit`,
  * which the virtual tsconfig of the command always sets. The gated path adds
@@ -16,22 +24,20 @@ import type { ProjectFiles } from './projects.ts'
  * and adds its diagnostics beside the others, unless `noEmitOnError` stopped
  * the emit on an earlier error.
  */
-export function collectDiagnostics(program: Program): Diagnostic[] {
+export function collectDiagnostics(program: Program, files: readonly string[]): Diagnostic[] {
   const options = program.getCompilerOptions()
   const emitsDeclarations = options.declaration === true || options.composite === true
   let declarations: readonly Diagnostic[] | undefined
-  const declarationDiagnostics = (): readonly Diagnostic[] => (declarations ??= program.getDeclarationDiagnostics())
+  const declarationDiagnostics = (): readonly Diagnostic[] => (declarations ??= files.flatMap((file) => program.getDeclarationDiagnostics(file)))
 
   const all = [...program.getConfigFileParsingDiagnostics()]
   const configCount = all.length
   all.push(...program.getSyntacticDiagnostics())
   if (all.length === configCount) {
     all.push(...program.getProgramDiagnostics())
+    const semantic = files.flatMap((file) => program.getSemanticDiagnostics(file))
     all.push(...program.getGlobalDiagnostics())
-    if (all.length === configCount) {
-      all.push(...program.getSemanticDiagnostics())
-      all.push(...program.getGlobalDiagnostics())
-    }
+    if (all.length === configCount) all.push(...semantic)
     if (emitsDeclarations && all.length === configCount) all.push(...declarationDiagnostics())
   }
   const incremental = options.incremental === true || options.composite === true
