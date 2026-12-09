@@ -83,6 +83,30 @@ const PROJECTS: Record<string, Record<string, string>> = {
   clean: { 'tsconfig.json': tsconfig(), 'src/a.ts': `export const a = 1\n` },
 }
 
+/**
+ * Independent pairs of a target file and a trigger file, each pair with its own
+ * `Ok` and `Err` types, with the files of the pairs in the order of `first`. The
+ * target is wrong, and one checker reports it only when it checks the target
+ * before the trigger of its pair. The assignment of the trigger measures the
+ * variance of `Err`, and with it a wrong variance of `Ok`.
+ */
+function orderSensitiveProject(pairs: number, first: 'target' | 'trigger'): Record<string, string> {
+  const files: Record<string, string> = {}
+  const order: string[] = []
+  for (let index = 0; index < pairs; index += 1) {
+    const name = String(index).padStart(3, '0')
+    files[`src/types${name}.ts`] =
+      `export interface Ok<T, E> { f(): Err<T, E> }\nexport interface Err<T, E> { f(): Ok<T, E>; g(fn: (e: E) => void): void }\nexport type Result<T, E> = Ok<T, E> | Err<T, E>\nexport type A = { tag: 'a' }\nexport type B = { tag: 'b' }\nexport type C = { tag: 'c' }\n`
+    files[`src/target${name}.ts`] =
+      `import type { A, B, C, Ok, Result } from './types${name}.js'\ndeclare const ok: Ok<number, A | B>\nexport const result: Result<number, A | C> = ok\n`
+    files[`src/trigger${name}.ts`] = `import type { A, C, Err } from './types${name}.js'\ndeclare const err: Err<number, A>\nexport const wider: Err<number, A | C> = err\n`
+    const pair = [`src/target${name}.ts`, `src/trigger${name}.ts`]
+    order.push(...(first === 'target' ? pair : pair.toReversed()))
+  }
+  files['tsconfig.json'] = JSON.stringify({ compilerOptions: COMPILER_OPTIONS, files: order }, null, 2)
+  return files
+}
+
 let root = ''
 let cleanup = async (): Promise<void> => {}
 
@@ -94,8 +118,8 @@ afterAll(async () => {
   await cleanup()
 })
 
-function runTsc(cwd: string, project: string): { output: string; exitCode: number } {
-  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--pretty', 'false', '-p', project], { cwd, encoding: 'utf8' })
+function runTsc(cwd: string, project: string, options: readonly string[] = []): { output: string; exitCode: number } {
+  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--pretty', 'false', ...options, '-p', project], { cwd, encoding: 'utf8' })
   return { output: result.stdout, exitCode: result.status ?? 1 }
 }
 
@@ -140,6 +164,41 @@ describe('the diagnostics of tsc --noEmit', () => {
       expect(runTsc(dir, 'app').output).toContain('error TS6305')
       const actual = await runTypecheck({ cwd: dir, projects: ['app'] })
       expect(actual.output).toBe(`app/src/a.ts(2,14): error TS2322: Type 'number' is not assignable to type 'string'.\n`)
+    } finally {
+      await remove()
+    }
+  })
+
+  // Each case runs tsc 2 times and the command 3 times on 150 files. Alone it took 2.4 s, and it took more than 5 s, the default timeout, beside other tests under load.
+  it.each(['target', 'trigger'] as const)('prints the output of tsc --checkers 1 on each run when the %s of each pair comes first', { timeout: 30_000 }, async (first) => {
+    const { root: dir, cleanup: remove } = await writeProjects({ order: orderSensitiveProject(50, first) })
+    try {
+      const cwd = `${dir}/order`
+      // Default tsc checks the 2 files of a pair on different checkers, thus it reports each target in both orders.
+      expect(runTsc(cwd, '.').output.match(/error TS2322/g)).toHaveLength(50)
+      const expected = runTsc(cwd, '.', ['--checkers', '1']).output
+      expect(expected.match(/error TS2322/g) ?? []).toHaveLength(first === 'target' ? 50 : 0)
+      for (let run = 0; run < 3; run += 1) expect((await runTypecheck({ cwd, projects: ['.'] })).output).toBe(expected)
+    } finally {
+      await remove()
+    }
+  })
+
+  it('prints a global error that the check of a file finds, without the semantic diagnostics and beside an option error', async () => {
+    const generator = `export function* g() {\n  yield 1\n}\nexport const n: number = 's'\n`
+    const { root: dir, cleanup: remove } = await writeProjects({
+      'lazy-global': { 'tsconfig.json': tsconfig({ lib: ['es5'] }), 'src/a.ts': generator },
+      'lazy-global-option': { 'tsconfig.json': tsconfig({ lib: ['es5'], baseUrl: '.' }), 'src/a.ts': generator },
+    })
+    const globalError = `error TS2318: Cannot find global type 'IterableIterator'.\n`
+    try {
+      expect(runTsc(`${dir}/lazy-global`, '.').output).toContain('error TS2322')
+      expect(await runTypecheck({ cwd: `${dir}/lazy-global`, projects: ['.'] })).toEqual({ output: globalError, exitCode: 1 })
+
+      const optionOutput = runTsc(`${dir}/lazy-global-option`, '.').output
+      expect(optionOutput).toContain('error TS5102')
+      expect(optionOutput).not.toContain('TS2318')
+      expect(await runTypecheck({ cwd: `${dir}/lazy-global-option`, projects: ['.'] })).toEqual({ output: globalError + optionOutput, exitCode: 1 })
     } finally {
       await remove()
     }
