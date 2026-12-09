@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { API } from '@typescript/native/unstable/sync'
+import type { Snapshot } from '@typescript/native/unstable/sync'
+import { endProcess, startApi } from './api-process.ts'
 import { loadConfig, resolveRules } from './config.ts'
 import { applyDirectives, DIRECTIVE } from './directives.ts'
 import { computeLineStarts } from '@typescript/native/unstable/ast'
@@ -22,6 +23,9 @@ export type TypecheckRun = {
 export type TypecheckResult = { output: string; exitCode: 0 | 1 }
 
 const DECLARATION_FILE = /\.d\.[cm]?ts$/
+
+/** The longest wait for the TypeScript process to stop after the end of its input. The process stops in a few milliseconds. */
+const EXIT_TIMEOUT_MS = 5000
 
 /** Whether the rules visit a file: a source file of the repository, not a declaration file and not a dependency. */
 function isRuleTarget(relative: string): boolean {
@@ -57,15 +61,16 @@ export async function runTypecheck({ cwd, projects, config: configFile }: Typech
     return starts
   }
 
-  const api = new API({
+  const { api, child } = startApi({
     cwd,
     fs: {
       readFile: (fileName) => virtualTexts.get(fileName),
       fileExists: (fileName) => (virtualTexts.has(fileName) ? true : undefined),
     },
   })
+  let snapshot: Snapshot | undefined
   try {
-    const snapshot = api.updateSnapshot({ openProjects: files.map(({ virtual }) => virtual) })
+    snapshot = api.updateSnapshot({ openProjects: files.map(({ virtual }) => virtual) })
     let output = ''
     const reports: PrintedReport[] = []
     const visited = new Set<string>()
@@ -93,6 +98,12 @@ export async function runTypecheck({ cwd, projects, config: configFile }: Typech
     for (const { path: file, line, column, id, message } of reports.toSorted(compareReports)) output += `${file}(${String(line)},${String(column)}): error ${id}: ${message}\n`
     return { output, exitCode: output === '' ? 0 : 1 }
   } finally {
-    api.close()
+    try {
+      // The release of the snapshot is the last request, and it must go before the end of the input.
+      snapshot?.dispose()
+      if (child !== undefined) await endProcess(child, EXIT_TIMEOUT_MS)
+    } finally {
+      api.close()
+    }
   }
 }
