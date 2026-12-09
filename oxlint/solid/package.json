@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "@inflexa-ai/oxlint-plugin": "^0.10.3",
-    "@oxlint/plugins": "^1.85.0",
-    "eslint-plugin-solid": "^0.18.0"
+    "@oxlint/plugins": "^1.96.0",
+    "eslint-plugin-solid": "^0.20.1"
   }
 }
