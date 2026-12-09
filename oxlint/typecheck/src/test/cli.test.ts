@@ -1,7 +1,10 @@
-import { spawnSync } from 'node:child_process'
+import { type ChildProcess, spawnSync } from 'node:child_process'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { spawnedProcess } from '../api-process.ts'
+import { runTypecheck } from '../run.ts'
 import { writeProjects } from './projects.ts'
 
 const cli = fileURLToPath(new URL('../cli.ts', import.meta.url))
@@ -55,9 +58,39 @@ describe('inflexa-typecheck', () => {
     expect(result.stderr).toContain('missing/tsconfig.json')
   })
 
+  it('keeps an error of the TypeScript process on stderr, and exits with 1', () => {
+    // The Go runtime of the process refuses a malformed GOMEMLIMIT, writes the error to stderr, and stops.
+    const result = spawnSync(process.execPath, [cli, '--config', 'lint/off.config.ts'], {
+      cwd: path.join(root, 'app'),
+      encoding: 'utf8',
+      env: { ...process.env, GOMEMLIMIT: 'bad' },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('malformed GOMEMLIMIT')
+  })
+
   it('names an option that it does not know, and exits with 1', () => {
     const result = run(root, '--watch')
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("Unknown option '--watch'")
+  })
+})
+
+describe('runTypecheck', () => {
+  // On Windows the API talks through a named pipe, and the command closes the API at once.
+  it.skipIf(process.platform === 'win32')('stops the TypeScript process before the run returns', async () => {
+    const children: ChildProcess[] = []
+    const onSpawn = (message: unknown): void => {
+      const child = spawnedProcess(message)
+      if (child !== undefined) children.push(child)
+    }
+    subscribe('child_process', onSpawn)
+    try {
+      expect(await runTypecheck({ cwd: path.join(root, 'app'), projects: [], config: 'lint/off.config.ts' })).toEqual({ output: '', exitCode: 0 })
+    } finally {
+      unsubscribe('child_process', onSpawn)
+    }
+    // The process catches SIGTERM and can still exit with 0, thus only `killed` shows a signal.
+    expect(children.map(({ exitCode, signalCode, killed }) => ({ exitCode, signalCode, killed }))).toEqual([{ exitCode: 0, signalCode: null, killed: false }])
   })
 })

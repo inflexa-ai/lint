@@ -6,10 +6,11 @@ export default typescript({
   syntax: { regex: false },
   overrides: [
     {
-      // The command reads a configuration in JavaScript, which reaches it
-      // unparsed. The package has no dependency on a schema library, thus its
-      // loader checks the kind of each value by hand.
-      files: ['typecheck/src/config.ts'],
+      // The command reads a configuration in JavaScript, and the message of the
+      // `child_process` diagnostics channel, which reach it unparsed. The
+      // package has no dependency on a schema library, thus it checks the kind
+      // of each value by hand.
+      files: ['typecheck/src/config.ts', 'typecheck/src/api-process.ts'],
       rules: { '@inflexa-ai/no-typeof-object': 'off' },
     },
     {
